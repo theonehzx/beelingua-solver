@@ -262,10 +262,3 @@ Bot bakal langsung jalan senyap di background tanpa buka jendela browser. Progre
 | `python -X utf8 beelingua_solver.py --reset-profile` | Hapus sesi login tersimpan dan mulai ulang seeding profil browser. |
 
 ---
-
-### Pertanyaan yang Sering Muncul (FAQ)
-
-- **Apakah Final Test (FT) bakal otomatis dikerjain?**
-  > **Gak bakal!** Bot ini punya sistem pengaman yang otomatis berhenti begitu semua Unit dan Checkpoint beres. Final Test sengaja disisain biar kamu kerjain sendiri dengan tenang.
-- **Apakah token atau password saya bakal bocor ke GitHub?**
-  > **Aman 100%!** File `.env`, data sesi, cookies, dan token login udah masuk ke daftar `.gitignore` dan gak bakal pernah ter-upload ke repository git.
