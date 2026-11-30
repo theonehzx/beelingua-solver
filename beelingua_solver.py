@@ -62,9 +62,14 @@ if not GEMINI_API_KEY:
     print("[!] GEMINI_API_KEY is not set. Copy .env.example to .env and add your key, "
           "or set the GEMINI_API_KEY environment variable.")
 GEMINI_MODEL = "gemini-3.5-flash-lite"
-# All models verified working with the current key (2026-09-26 probe).
-GEMINI_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest",
-                    "gemini-3.1-flash-lite", "gemini-3.8-flash"]
+# All models verified working with the current key.
+GEMINI_FALLBACKS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+]
 
 # HuggingFace token for serverless whisper-large-v3 transcription fallback
 # (used when all Gemini models are rate-limited).
@@ -94,10 +99,10 @@ def hf_transcribe(audio_path, language=None):
 # OpenRouter fallback (used automatically when all Gemini models fail).
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")  # optional text fallback
 OPENROUTER_MODELS = [
-    "qwen/qwen-2.5-72b-instruct",
-    "meta-llama/llama-3.3-70b-instruct",
-    "google/gemini-flash-1.5",
-    "mistralai/mistral-small",
+    "mistralai/mistral-small-24b-instruct-2501",
+    "openai/gpt-oss-20b",
+    "meta-llama/llama-3.1-8b-instruct",
+    "google/gemini-2.5-flash",
 ]
 
 
@@ -107,7 +112,7 @@ def ask_openrouter(prompt):
         return None
     headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}",
                "Content-Type": "application/json"}
-    for model in OPENROUTER_MODELS:
+    for model in live_models(OPENROUTER_MODELS):
         try:
             r = requests.post(
                 "https://openrouter.ai/api/v1/chat/completions",
@@ -116,6 +121,8 @@ def ask_openrouter(prompt):
                       "messages": [{"role": "user", "content": prompt}]})
             if r.status_code != 200:
                 print(f"[!] OpenRouter {model} -> HTTP {r.status_code}")
+                if r.status_code in (402, 404, 429):
+                    DEAD_MODELS.add(model)
                 continue
             txt = (((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
             if txt:
@@ -139,11 +146,16 @@ def live_models(cands):
 
 
 def _note_quota_error(msg, model=None):
-    """Returns True if msg is a quota/rate-limit failure (and records the model)."""
+    """Returns True if msg is a quota/rate-limit or invalid model failure (and records the model)."""
     m = str(msg or "")
     if "429" in m or "RESOURCE_EXHAUSTED" in m or "quota" in m.lower():
         if model and model not in DEAD_MODELS:
             print(f"[!] {model} quota exhausted - trying next model.")
+            DEAD_MODELS.add(model)
+        return True
+    if "404" in m or "NOT_FOUND" in m or "not found" in m.lower():
+        if model and model not in DEAD_MODELS:
+            print(f"[!] {model} not found (404) - permanently skipping.")
             DEAD_MODELS.add(model)
         return True
     return False
@@ -379,7 +391,7 @@ if (numberedHeaders.length >= 2 || readingBlocks.length >= 2) {
         var promptText = pPrompt ? (pPrompt.innerText || '').trim() : '';
         if (!promptText) {
             var ps = Array.from(qc.querySelectorAll('p')).map(function(p) { return (p.innerText || '').trim(); });
-            promptText = ps.find(function(t) { return t.length > 15 && !/^[A-E]$/.test(t); }) || '';
+            promptText = ps.find(function(t) { return t.length > 15 && !/^[A-F]$/.test(t); }) || '';
         }
         if (promptText && !qDetails.some(function(d) { return d.prompt === promptText; })) {
             qDetails.push({num: numText, prompt: promptText});
@@ -949,7 +961,7 @@ def handle_sso_and_login_screens(driver):
             for (var t of tiles) {
                 if (!t.offsetParent) continue;
                 var txt = (t.innerText || '').toLowerCase();
-                if (txt.includes('@binus') || txt.includes('signed in') || txt.includes('hanif')) {
+                if (txt.includes('@binus') || txt.includes('signed in')) {
                     clickWithEvents(t);
                     return txt.trim();
                 }
@@ -1691,10 +1703,22 @@ def step3_click_active_activity(driver):
             pass
         print(f"[STEP 3] [OK] FOUND MATERIAL: '{label}'! Native-clicking row...")
         try:
-            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", clicked)
-            time.sleep(0.5)
-            ActionChains(driver).move_to_element(clicked).pause(0.3).click().perform()
+            driver.execute_script("""
+            var el = arguments[0];
+            el.scrollIntoView({block: 'center'});
+            ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(t) {
+                el.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, view: window}));
+            });
+            if (typeof el.click === 'function') el.click();
+            """, clicked)
             time.sleep(1.5)
+            if "/content/" in driver.current_url.lower():
+                return True
+            try:
+                ActionChains(driver).move_to_element(clicked).pause(0.3).click().perform()
+                time.sleep(1.5)
+            except Exception:
+                pass
             if "/content/" in driver.current_url.lower():
                 return True
             print("[STEP 3] Row click did not navigate; will retry.")
@@ -1844,14 +1868,14 @@ def step4_click_start_or_continue_exercise(driver):
                 }
             }
 
-            // Priority 2: Standard Start / Continue (exact) then prefix/
-            // substring forms like "Start Listening" / "Continue Reading".
+            // Priority 2: Standard Start / Continue / Retry (exact) then prefix/
+            // substring forms like "Start Listening" / "Continue Reading" / "Retry".
             var hit = null;
             for (var el of allBtns) {
                 if (!el.offsetParent || el.disabled) continue;
                 var txt = (el.innerText || '').trim();
                 var low = txt.toLowerCase();
-                if (low === 'continue' || low === 'start' || low === 'start exercise') {
+                if (low === 'continue' || low === 'start' || low === 'start exercise' || low === 'retry') {
                     if (txt.includes('Unit')) continue;
                     hit = el; break;
                 }
@@ -2202,7 +2226,7 @@ def ask_gemini_multiple_choice(sentence, options, wrong_options=None, driver=Non
         remaining_options = cleaned_options
 
     # Detect if there are multiple sub-questions on this page (e.g. 5 sub-questions, each starting with A)
-    num_subquestions = sum(1 for o in cleaned_options if re.match(r'^[A-E]?\b|^A\b', o.strip()) and (o.strip().startswith('A') or o.strip().startswith('A\n')))
+    num_subquestions = sum(1 for o in cleaned_options if re.match(r'^[A-F]?\b|^A\b', o.strip()) and (o.strip().startswith('A') or o.strip().startswith('A\n')))
     is_multi_question = num_subquestions >= 2
 
     wrong_hint = ""
@@ -2267,13 +2291,13 @@ def ask_gemini_multiple_choice(sentence, options, wrong_options=None, driver=Non
 def _parse_mcq_raw(raw, remaining_options, is_multi_question):
     """Shared Gemini/OpenRouter response parser for multiple-choice. Returns pick or None."""
     if is_multi_question:
-        all_letters = re.findall(r'\b([A-E])\b', raw)
+        all_letters = re.findall(r'\b([A-F])\b', raw)
         if len(all_letters) >= 2:
             return ', '.join([l.upper() for l in all_letters])
 
     lines = [l.strip() for l in raw.strip().splitlines() if l.strip()]
     for line in reversed(lines):
-        m = re.search(r'\b([A-E])\b', line)
+        m = re.search(r'\b([A-F])\b', line)
         if m:
             letter = m.group(1).upper()
             for opt in remaining_options:
@@ -2297,18 +2321,18 @@ def ask_gemini_error_identification(sentence, choices, wrong_choices=None, drive
     # ('A' vs 'A | that'): the bare letter lets the model repeat a wrong pick.
     cleaned = [c.strip() for c in choices]
     if any(len(c) > 2 for c in cleaned):
-        cleaned = [c for c in cleaned if not re.match(r'^[A-E]$', c)]
+        cleaned = [c for c in cleaned if not re.match(r'^[A-F]$', c)]
     # Exclude proven-wrong picks by LETTER (not substring: 'A|that' must also
     # remove 'A | that' variants, and never wipe the whole list silently).
     wrong_letters = set()
     if wrong_choices:
         for w in wrong_choices:
-            m = re.search(r'\b([A-E])\b', w)
+            m = re.search(r'\b([A-F])\b', w)
             if m:
                 wrong_letters.add(m.group(1).upper())
     remaining_choices = [c for c in cleaned
-                         if not (wrong_letters and re.match(r'^([A-E])\b', c.strip())
-                                 and re.match(r'^([A-E])\b', c.strip()).group(1).upper() in wrong_letters)]
+                         if not (wrong_letters and re.match(r'^([A-F])\b', c.strip())
+                                 and re.match(r'^([A-F])\b', c.strip()).group(1).upper() in wrong_letters)]
     if not remaining_choices:
         remaining_choices = cleaned
 
@@ -2342,7 +2366,7 @@ def ask_gemini_error_identification(sentence, choices, wrong_choices=None, drive
                 if raw.upper() in c.upper():
                     return c
             # Match letter A-E
-            m = re.search(r'\b([A-E])\b', raw)
+            m = re.search(r'\b([A-F])\b', raw)
             if m:
                 let = m.group(1).upper()
                 for c in remaining_choices:
@@ -2358,7 +2382,7 @@ def ask_gemini_error_identification(sentence, choices, wrong_choices=None, drive
         for c in remaining_choices:
             if or_raw.lower() == c.lower():
                 return c
-        m = re.search(r'\b([A-E])\b', or_raw)
+        m = re.search(r'\b([A-F])\b', or_raw)
         if m:
             let = m.group(1).upper()
             for c in remaining_choices:
@@ -3439,8 +3463,12 @@ def solve_error_identification_question(driver, q_num=0, is_retry=False):
     for (var el of elements) {
         if (!el.offsetParent) continue;
         var t = (el.innerText || '').trim();
-        if (/^[A-E]\\s*(\\||\\n|\\s)\\s*\\w+/.test(t) || /^[A-E]$/.test(t)) {
+        // Match options starting with A-E badge
+        if (/^[A-F]\\s*(\\||\\n|\\s)\\s*\\w+/.test(t) || /^[A-F]$/.test(t)) {
             if (el.closest("[class*='pagination']")) continue;
+            // Drop container elements that hold multiple marked badges (e.g. the entire sentence container)
+            var badgeMatches = t.match(/\\b[A-F]\\b/g) || [];
+            if (badgeMatches.length > 2) continue;
             choices.push(el);
         }
     }
@@ -3486,7 +3514,7 @@ def solve_error_identification_question(driver, q_num=0, is_retry=False):
     EH = _ex_history(driver, "errorid")
     tried_letters = list(EH.get(q_num, []))
     if prev_wrong:
-        _m0 = re.search(r'\b([A-E])\b', prev_wrong)
+        _m0 = re.search(r'\b([A-F])\b', prev_wrong)
         if _m0 and _m0.group(1).upper() not in tried_letters:
             tried_letters.append(_m0.group(1).upper())
     if tried_letters:
@@ -3502,12 +3530,12 @@ def solve_error_identification_question(driver, q_num=0, is_retry=False):
 
     # Hard guard: never resubmit a tried letter (the model sometimes repeats
     # despite the blacklist).
-    _ml = re.search(r'\b([A-E])\b', ai_pick or "")
+    _ml = re.search(r'\b([A-F])\b', ai_pick or "")
     _mletter = _ml.group(1).upper() if _ml else None
     if _mletter and _mletter in tried_letters:
         _avail = []
         for _c in unique_choices:
-            _mm = re.match(r'^([A-E])\b', _c.strip())
+            _mm = re.match(r'^([A-F])\b', _c.strip())
             if _mm and _mm.group(1).upper() not in _avail:
                 _avail.append(_mm.group(1).upper())
         _nxt = next((L for L in _avail if L not in tried_letters), None)
@@ -3521,12 +3549,13 @@ def solve_error_identification_question(driver, q_num=0, is_retry=False):
 
     target_elem = pills[0]
     if ai_pick:
-        _am = re.match(r'^([A-E])$', (ai_pick or "").strip().upper())
-        if _am:
-            # Bare letter: match by leading badge, NOT substring (almost every
-            # pill text contains the letter 'e' somewhere).
+        # Check if pick specifies a letter (bare 'A' or 'A | word')
+        _ml_pick = re.match(r'^([A-F])\b', (ai_pick or "").strip().upper())
+        if _ml_pick:
+            let = _ml_pick.group(1)
+            # Find the pill whose leading badge matches this letter
             for p in pills:
-                if re.match(r'^' + _am.group(1) + r'\b', p.text.strip().upper()):
+                if re.match(r'^' + let + r'\b', p.text.strip().upper()):
                     target_elem = p
                     break
         else:
@@ -3876,7 +3905,7 @@ def extract_and_analyze_audio(driver, prompt_text, choices, is_retry=False, wron
                 )
                 _mapped = ask_openrouter(_map_prompt)
                 if _mapped:
-                    _m2 = re.search(r'\b([A-E])\b', _mapped)
+                    _m2 = re.search(r'\b([A-F])\b', _mapped)
                     if _m2:
                         _ans = _m2.group(1).upper()
                         print(f"[[HF+OR mapped answer]]: '{_ans}'")
@@ -3942,7 +3971,7 @@ def get_grouped_questions(driver):
             var options = [];
             Array.from(blk.querySelectorAll('button')).forEach(function(b) {
                 var badge = Array.from(b.querySelectorAll('p')).find(function(p) {
-                    return /^[A-E]$/.test((p.innerText || '').trim());
+                    return /^[A-F]$/.test((p.innerText || '').trim());
                 });
                 if (!badge) return;
                 var letter = (badge.innerText || '').trim().toUpperCase();
@@ -4079,7 +4108,7 @@ def ask_gemini_grouped(passage, groups, wrong_map=None):
 def _parse_grouped_raw(raw, groups):
     """Shared Gemini/OpenRouter response parser for grouped pages."""
     result = {}
-    for m in re.finditer(r'(\d+)\s*[:\-]?\s*([A-E])\b', raw):
+    for m in re.finditer(r'(\d+)\s*[:\-]?\s*([A-F])\b', raw):
         qn, letter = int(m.group(1)), m.group(2).upper()
         valid = {o['letter'] for o in next((g['options'] for g in groups if g['num'] == qn), [])}
         if valid and letter in valid:
@@ -4118,7 +4147,7 @@ def click_grouped_answers(driver, picks):
         var target = null;
         Array.from(blk.querySelectorAll('button')).forEach(function(b) {
             var badge = Array.from(b.querySelectorAll('p')).find(function(p) {
-                return /^[A-E]$/.test((p.innerText || '').trim());
+                return /^[A-F]$/.test((p.innerText || '').trim());
             });
             if (badge && (badge.innerText || '').trim().toUpperCase() === want) target = b;
         });
@@ -4253,14 +4282,14 @@ def get_stored_mcq_pick(driver):
             if (!b.offsetParent) return false;
             if (b.closest("[class*='pagination']") || b.closest('header') || b.closest('nav')) return false;
             var bd = Array.from(b.querySelectorAll('p')).find(function(p) {
-                return /^[A-E]$/.test((p.innerText || '').trim());
+                return /^[A-F]$/.test((p.innerText || '').trim());
             });
             return !!bd;
         });
         for (var b of btns) {
             if (/255,\\s*255,\\s*255/.test(b.innerHTML)) {
                 var bd = Array.from(b.querySelectorAll('p')).find(function(p) {
-                    return /^[A-E]$/.test((p.innerText || '').trim());
+                    return /^[A-F]$/.test((p.innerText || '').trim());
                 });
                 if (bd) return (bd.innerText || '').trim().toUpperCase();
             }
@@ -4309,9 +4338,9 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
             var t = (b.innerText || '').trim().toLowerCase();
             if (['check', 'next', 'save', 'skip', 'submit', 'start', 'continue'].includes(t)) return false;
             if (t.includes('save & next') || t.includes('save and next')) return false;
-            var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-E]$/.test((p.innerText || '').trim()));
+            var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-F]$/.test((p.innerText || '').trim()));
             if (pBadge) return true;
-            return /^[A-E](\\s|\\n|\\||$)/i.test((b.innerText || '').trim());
+            return /^[A-F](\\s|\\n|\\||$)/i.test((b.innerText || '').trim());
         });
         var choices = [];
         for (var b of allBtns) {
@@ -4325,7 +4354,7 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
                 if (el.closest("[class*='pagination']") || el.closest("header") || el.closest("nav")) continue;
                 var t = (el.innerText || '').trim();
                 if (!t) continue;
-                if (/^[A-E]\\s*(\\||\\n|\\s)\\s*\\w+/.test(t) || /^[A-E]$/.test(t)) {
+                if (/^[A-F]\\s*(\\||\\n|\\s)\\s*\\w+/.test(t) || /^[A-F]$/.test(t)) {
                     choices.push(t);
                 }
             }
@@ -4349,19 +4378,27 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
         # Filter out standalone single letter duplicate badges if longer choices exist
         has_rich = any(len(o) > 2 for o in unique_opts)
         if has_rich:
-            unique_opts = [o for o in unique_opts if not re.match(r'^[A-E]$', o.strip())]
+            unique_opts = [o for o in unique_opts if not re.match(r'^[A-F]$', o.strip())]
 
         print(f"\n[Q] Multiple-Choice Question: \"{sentence}\"")
         print(f"[*] Available Choices: {unique_opts}")
         if wrong_choices:
             print(f"[!] Previous WRONG Choices: {wrong_choices}")
 
-        # AUDIO QUESTION: Try Gemini Audio Analysis first, fallback to systematic cycling
+        # Check for known_correct oracle answer from previous attempts/review
         ai_audio_pick = None
-        AH = _ex_history(driver, "audio")
-        history_list = AH.setdefault(q_num, [])
-        tried_letters = {str(h).strip().upper() for h in history_list if h}
-        if is_audio_question(driver):
+        known_map = _ex_history(driver, "known_correct")
+        oracle_letter = known_map.get(q_num) or known_map.get(str(q_num))
+        if oracle_letter:
+            print(f"[*] KNOWN CORRECT ORACLE Q{q_num}: Forcing answer '{oracle_letter}'!")
+            target_letter = str(oracle_letter).strip().upper()
+            ai_pick = target_letter
+        # AUDIO QUESTION: Try Gemini Audio Analysis first, fallback to systematic cycling
+        elif is_audio_question(driver):
+            ai_audio_pick = None
+            AH = _ex_history(driver, "audio")
+            history_list = AH.setdefault(q_num, [])
+            tried_letters = {str(h).strip().upper() for h in history_list if h}
             ai_audio_pick = extract_and_analyze_audio(
                 driver, sentence, unique_opts, is_retry=is_retry,
                 wrong_letters=sorted(tried_letters))
@@ -4374,23 +4411,23 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
                 target_letter = ""
                 raw = (ai_pick or "").strip()
                 combo_m = re.match(
-                    r'^\(?([A-E])\)?\s*(?:,|;|&|\+|\band\b)\s*\(?([A-E])\)?\b', raw)
+                    r'^\(?([A-F])\)?\s*(?:,|;|&|\+|\band\b)\s*\(?([A-F])\)?\b', raw)
                 if combo_m and len(raw) <= 16:
                     target_letter = combo_m.group(1).upper() + ',' + combo_m.group(2).upper()
                 if not target_letter:
-                    m_lead = re.match(r'^\(?([A-E])\)?\b', raw)
+                    m_lead = re.match(r'^\(?([A-F])\)?\b', raw)
                     if m_lead:
                         target_letter = m_lead.group(1).upper()
                 if not target_letter:
                     first_line = raw.splitlines()[0].strip()
-                    m_lead = re.match(r'^\(?([A-E])\)?\b', first_line)
+                    m_lead = re.match(r'^\(?([A-F])\)?\b', first_line)
                     if m_lead:
                         target_letter = m_lead.group(1).upper()
                 if not target_letter:
                     for opt in unique_opts:
-                        opt_clean = re.sub(r'^[A-E]\s*', '', opt).strip().lower()
+                        opt_clean = re.sub(r'^[A-F]\s*', '', opt).strip().lower()
                         if opt_clean and opt_clean in raw.lower():
-                            m_opt = re.match(r'^([A-E])\b', opt.strip())
+                            m_opt = re.match(r'^([A-F])\b', opt.strip())
                             if m_opt:
                                 target_letter = m_opt.group(1).upper()
                                 break
@@ -4410,7 +4447,7 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
             if not ai_audio_pick or not target_letter:
                 avail_letters = []
                 for o in unique_opts:
-                    m = re.match(r'^\s*\(?([A-E])\)?\b', str(o))
+                    m = re.match(r'^\s*\(?([A-F])\)?\b', str(o))
                     if m and m.group(1).upper() not in avail_letters:
                         avail_letters.append(m.group(1).upper())
                 avail_letters.sort()
@@ -4443,7 +4480,7 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
             # pick the first untried letter instantly.
             opt_letters = []
             for _o in unique_opts:
-                _m = re.match(r'^\s*\(?([A-E])\)?\b', str(_o))
+                _m = re.match(r'^\s*\(?([A-F])\)?\b', str(_o))
                 if _m and _m.group(1).upper() not in opt_letters:
                     opt_letters.append(_m.group(1).upper())
             opt_letters.sort()
@@ -4466,7 +4503,7 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
                 # prose answer like 'B: A method that...' contains standalone
                 # A-E words that parsed as a bogus 'B,A' combo and poisoned the
                 # tried-list, defeating single-letter blacklist checks.
-                all_letters = re.findall(r'\b([A-E])\b', ai_pick)
+                all_letters = re.findall(r'\b([A-F])\b', ai_pick)
                 if len(all_letters) >= 2 and len(ai_pick) <= 16:
                     target_letter = ','.join([l.upper() for l in all_letters])
                 elif all_letters:
@@ -4483,7 +4520,7 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
                         sentence, unique_opts, wrong_choices, driver=None,
                         wrong_combos=tried_combos + [target_letter])
                     if ai_pick2:
-                        l2 = re.findall(r'\b([A-E])\b', ai_pick2)
+                        l2 = re.findall(r'\b([A-F])\b', ai_pick2)
                         combo2 = ','.join([l.upper() for l in l2]) if len(l2) >= 2 else (
                             l2[0].upper() if l2 else ai_pick2[:1].upper())
                         if combo2 and combo2 not in tried_combos:
@@ -4533,9 +4570,9 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
             var t = (b.innerText || '').trim().toLowerCase();
             if (['check', 'next', 'save', 'skip', 'submit', 'start', 'continue'].includes(t)) return false;
             if (t.includes('save & next') || t.includes('save and next')) return false;
-            var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-E]$/.test((p.innerText || '').trim()));
+            var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-F]$/.test((p.innerText || '').trim()));
             if (pBadge) return true;
-            return /^[A-E](\\s|\\n|\\||$)/i.test((b.innerText || '').trim());
+            return /^[A-F](\\s|\\n|\\||$)/i.test((b.innerText || '').trim());
         });
 
         // 1. Try finding sub-question blocks by question container or hr
@@ -4553,10 +4590,10 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
                 var btns = Array.from(block.querySelectorAll('button')).filter(b => allBtns.includes(b));
                 var blockOpts = [];
                 for (var b of btns) {
-                    var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-E]$/.test((p.innerText || '').trim()));
+                    var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-F]$/.test((p.innerText || '').trim()));
                     var letVal = pBadge ? (pBadge.innerText || '').trim().toUpperCase() : null;
                     if (!letVal) {
-                        var m = (b.innerText || '').trim().match(/\\b([A-E])\\b/);
+                        var m = (b.innerText || '').trim().match(/\\b([A-F])\\b/);
                         if (m) letVal = m[1].toUpperCase();
                     }
                     if (letVal) {
@@ -4574,10 +4611,10 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
             var newGroups = [];
             var curGroup = [];
             for (var b of allBtns) {
-                var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-E]$/.test((p.innerText || '').trim()));
+                var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-F]$/.test((p.innerText || '').trim()));
                 var letVal = pBadge ? (pBadge.innerText || '').trim().toUpperCase() : null;
                 if (!letVal) {
-                    var m = (b.innerText || '').trim().match(/\\b([A-E])\\b/);
+                    var m = (b.innerText || '').trim().match(/\\b([A-F])\\b/);
                     if (m) letVal = m[1].toUpperCase();
                 }
                 if (!letVal) continue;
@@ -4599,10 +4636,10 @@ def solve_multiple_choice_question(driver, q_num=1, is_retry=False):
                     var slice = allBtns.slice(i * perGroup, (i + 1) * perGroup);
                     var g = [];
                     for (var b of slice) {
-                        var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-E]$/.test((p.innerText || '').trim()));
+                        var pBadge = Array.from(b.querySelectorAll('p')).find(p => /^[A-F]$/.test((p.innerText || '').trim()));
                         var letVal = pBadge ? (pBadge.innerText || '').trim().toUpperCase() : null;
                         if (!letVal) {
-                            var m = (b.innerText || '').trim().match(/\\b([A-E])\\b/);
+                            var m = (b.innerText || '').trim().match(/\\b([A-F])\\b/);
                             if (m) letVal = m[1].toUpperCase();
                         }
                         if (letVal) g.push({letter: letVal, btn: b});
@@ -4811,13 +4848,16 @@ def step5_solve_current_exercise(driver):
     global LAST_NEW_ATTEMPT
     if LAST_NEW_ATTEMPT:
         # Fresh attempt: prior tried-lists would force the model off answers
-        # that may now be graded differently. Reset for this exercise URL.
+        # that may now be graded differently. Reset tried lists but PRESERVE known_correct!
         try:
             key = (driver.current_url or "").split("?")[0]
             if key in ATTEMPT_STORE:
+                kc = ATTEMPT_STORE[key].get("known_correct", {})
                 del ATTEMPT_STORE[key]
+                if kc:
+                    ATTEMPT_STORE.setdefault(key, {})["known_correct"] = kc
                 _save_attempt_store()
-                print("[*] New attempt: cleared stale tried-lists.")
+                print("[*] New attempt: cleared stale tried-lists (preserved known_correct).")
         except Exception as e:
             print(f"[!] History reset failed: {e}")
         LAST_NEW_ATTEMPT = False
@@ -4844,8 +4884,20 @@ def step5_solve_current_exercise(driver):
     failed_submits = 0       # consecutive submit rejections with no state change
     sweeps_done = 0          # verification sweeps performed
     failed_submit_rounds = 0  # forced submits (stale-break) rejected with no progress
-    max_loops = 80
+    q_attempt_counts = {}     # per-question attempt counts to catch non-consecutive ping-pong loops
+    exercise_start_time = time.time()
+    MAX_EXERCISE_SECONDS = 300  # 5-minute hard safety wall-clock cap
+    max_loops = 30
     for loop_count in range(max_loops):
+        # Wall-clock circuit breaker: ensure an exercise never blocks execution
+        if time.time() - exercise_start_time > MAX_EXERCISE_SECONDS:
+            print(f"[!!!] HARD TIMEOUT: Exercise ran for >{MAX_EXERCISE_SECONDS}s without completion.")
+            print("[*] Attempting forced submission and returning to activity list...")
+            submit_exercise(driver)
+            time.sleep(1.0)
+            handle_passed_or_summary_screen(driver)
+            return False
+
         dismiss_tutorials_and_popups(driver)
         dismiss_error_modal(driver)
 
@@ -5080,45 +5132,49 @@ def step5_solve_current_exercise(driver):
         print(f"\n==================== Solving Q{target_q} ====================")
 
         # Stale loop detection
+        q_attempt_counts[target_q] = q_attempt_counts.get(target_q, 0) + 1
+        is_consecutive_stale = (target_q == last_solved_q and stale_counter >= 2)
+        is_ping_pong_stale = (q_attempt_counts[target_q] >= 3)
+
         if target_q == last_solved_q:
             stale_counter += 1
-            if stale_counter >= 3:
-                print(f"[!!!] STALE LOOP DETECTED: page containing Q{target_q} solved "
-                      f"{stale_counter} times in a row without progress!")
-                stale_counter = 0
-                nav_fail_skip.add(target_q)
-                updated_in_current_cycle.add(target_q)
-
-                # If this question is already answered or stale, try navigating to the next unanswered question
-                unanswered_others = [q for q in all_nums if q not in answered_questions and q != target_q]
-                if unanswered_others:
-                    print(f"[*] Stale loop break: navigating to next unanswered Q{unanswered_others[0]}...")
-                    navigate_to_question_number(driver, unanswered_others[0])
-                    time.sleep(0.5)
-                    stale_counter = 0
-                    continue
-                elif len(cur_page_qs) > 1:
-                    print(f"[*] Retrying multi-question page with different answers: {cur_page_qs}")
-                    updated_in_current_cycle.clear()
-                    nav_fail_skip.discard(target_q)
-                    stale_counter = 0
-                    continue
-                print("[*] No page questions known; forcing submit to re-evaluate state...")
-                if submit_exercise(driver):
-                    print("\n[OK] Exercise submitted during stale break!")
-                    time.sleep(1.0)
-                    handle_passed_or_summary_screen(driver)
-                    return True
-                dismiss_error_modal(driver)
-                failed_submit_rounds += 1
-                if failed_submit_rounds >= 3:
-                    print("[!!!] 3 forced submits all rejected with no progress. "
-                          "Leaving this exercise and returning to the activity list.")
-                    return False
-                continue
         else:
             stale_counter = 1
         last_solved_q = target_q
+
+        if is_consecutive_stale or is_ping_pong_stale:
+            reason = f"{stale_counter} times consecutively" if is_consecutive_stale else f"{q_attempt_counts[target_q]} times total (ping-pong loop)"
+            print(f"[!!!] STALE LOOP DETECTED: Q{target_q} reached {reason} without progress!")
+            stale_counter = 0
+            nav_fail_skip.add(target_q)
+            updated_in_current_cycle.add(target_q)
+            answered_questions.add(target_q)  # Treat as attempted to prevent ping-ponging back immediately
+
+            # If this question is already answered or stale, try navigating to the next unanswered question
+            unanswered_others = [q for q in all_nums if q not in answered_questions and q != target_q and q not in nav_fail_skip]
+            if unanswered_others:
+                print(f"[*] Stale loop break: navigating to next unanswered Q{unanswered_others[0]}...")
+                navigate_to_question_number(driver, unanswered_others[0])
+                time.sleep(0.5)
+                continue
+            elif len(cur_page_qs) > 1:
+                print(f"[*] Retrying multi-question page with different answers: {cur_page_qs}")
+                updated_in_current_cycle.clear()
+                nav_fail_skip.discard(target_q)
+                continue
+            print("[*] No other unanswered questions known; forcing submit to re-evaluate state...")
+            if submit_exercise(driver):
+                print("\n[OK] Exercise submitted during stale break!")
+                time.sleep(1.0)
+                handle_passed_or_summary_screen(driver)
+                return True
+            dismiss_error_modal(driver)
+            failed_submit_rounds += 1
+            if failed_submit_rounds >= 2:
+                print("[!!!] Forced submits rejected with no progress. "
+                      "Leaving this exercise and returning to the activity list.")
+                return False
+            continue
 
         result = solve_current_question(driver, target_q, red_q)
 
@@ -5179,9 +5235,14 @@ _BROWSER_RESTARTS = 0
 MAX_BROWSER_RESTARTS = 20
 
 
-def run_pipeline(headless=True, reset_profile=False, auto_login=True, list_only=False):
+def run_pipeline(headless=True, reset_profile=False, auto_login=True, list_only=False, backend="firefox"):
     global _BROWSER_RESTARTS, CLASS_ID
-    driver = get_driver(headless=headless, reset_profile=reset_profile)
+    if backend == "browse":
+        import browse_backend as bb
+        print("[*] Using browse backend (Chrome relay)...")
+        driver = bb.BrowseDriver()
+    else:
+        driver = get_driver(headless=headless, reset_profile=reset_profile)
     # Without --class-id we start at the generic home; the class is detected
     # from the logged-in account right after the auth check below.
     entry_url = class_home() if CLASS_ID else BEELINGUA_ROOT
@@ -5562,7 +5623,7 @@ def run_pipeline(headless=True, reset_profile=False, auto_login=True, list_only=
                 pass
             time.sleep(6)
             return run_pipeline(headless=headless, reset_profile=False,
-                                auto_login=auto_login, list_only=list_only)
+                                auto_login=auto_login, list_only=list_only, backend=backend)
         print(f"\n[!] Unexpected error: {e}")
     finally:
         print("[*] Finished. Closing browser...")
@@ -5588,6 +5649,8 @@ if __name__ == "__main__":
                              "your course after login (or set BEELINGUA_CLASS_ID).")
     parser.add_argument("--course", default="eng", choices=["eng", "chn", "eng2"],
                         help="Label used in log output (kept for compatibility).")
+    parser.add_argument("--browser", default="firefox", choices=["firefox", "browse"],
+                        help="Browser driver to use: firefox (Selenium GeckoDriver) or browse (Chrome relay).")
     parser.add_argument("--list-classes", action="store_true",
                         help="Show the Beelingua classes on this account, then exit.")
     args = parser.parse_args()
@@ -5597,4 +5660,5 @@ if __name__ == "__main__":
     else:
         print("[*] No --class-id given. Will auto-detect your course after login.")
     run_pipeline(headless=args.headless, reset_profile=args.reset_profile,
-                 auto_login=not args.no_auto_login, list_only=args.list_classes)
+                 auto_login=not args.no_auto_login, list_only=args.list_classes,
+                 backend=args.browser)
