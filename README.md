@@ -4,11 +4,8 @@ Automates Beelingua course exercises (vocabulary, grammar, listening comprehensi
 
 The solver automatically works through enrolled units and stops before the **Final Test (FT)** so students can take their final exam manually.
 
-> **Disclaimer**: This is an educational automation tool designed for personal study assistance. Use it responsibly and in accordance with your institution's academic integrity policies.
 
----
-
-[📖 **Baca Panduan Bahasa Indonesia (Santai) di Bawah**](#-panduan-bahasa-indonesia-santai)
+[📖 **Baca Panduan Bahasa Indonesia di Bawah**](#-panduan-bahasa-indonesia-santai)
 
 ---
 
@@ -144,11 +141,10 @@ For developers looking to extend the solver, debug DOM selectors, or understand 
 ---
 ---
 
-# 🇮🇩 Panduan Bahasa Indonesia (Santai)
+# 🇮🇩 Panduan Bahasa Indonesia
 
 Bot auto-pilot buat ngerjain tugas, quiz, latihan listening, reading, sampai checkpoint di Beelingua secara otomatis pake AI. Bot ini otomatis ngerjain unit yang belum kelar dan **berhenti sebelum Final Test (FT)** biar ujian akhirnya tetep kamu kerjain sendiri secara aman.
 
-> **Catatan**: Script ini dibikin buat bantu belajar dan eksplorasi otomasi. Gunakan dengan bijak dan tetap taati aturan kampus masing-masing ya!
 
 ---
 
