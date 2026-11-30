@@ -8,6 +8,10 @@ The solver automatically works through enrolled units and stops before the **Fin
 
 ---
 
+[📖 **Baca Panduan Bahasa Indonesia (Santai) di Bawah**](#-panduan-bahasa-indonesia-santai)
+
+---
+
 ## Features & Highlights
 
 - **Multi-Tiered AI Reasoning**:
@@ -136,3 +140,136 @@ For developers looking to extend the solver, debug DOM selectors, or understand 
 
 - **Safe Stopping Gate**: By default, the solver will never attempt the Final Test (FT).
 - **Rate-Limit Throttling**: Interaction delays are calibrated (0.2s–0.5s) to avoid triggering LMS rate-limit thresholds.
+
+---
+---
+
+# 🇮🇩 Panduan Bahasa Indonesia (Santai)
+
+Bot auto-pilot buat ngerjain tugas, quiz, latihan listening, reading, sampai checkpoint di Beelingua secara otomatis pake AI. Bot ini otomatis ngerjain unit yang belum kelar dan **berhenti sebelum Final Test (FT)** biar ujian akhirnya tetep kamu kerjain sendiri secara aman.
+
+> **Catatan**: Script ini dibikin buat bantu belajar dan eksplorasi otomasi. Gunakan dengan bijak dan tetap taati aturan kampus masing-masing ya!
+
+---
+
+### Fitur Keren & Keunggulannya
+
+1. **AI Super Ngebut (Groq + Gemini)**:
+   - **Groq API (`qwen3.8-27b`)**: Jawab soal grammar, error identification, dan reading cuma butuh **~0.2 detik** per soal dengan akurasi hampir 100%.
+   - **Groq Whisper (`whisper-large-v3-turbo`)**: Transkrip audio listening kelar dalam **~0.5 detik** tanpa makan RAM/GPU lokal.
+   - **Fallback Aman**: Kalau Groq atau Gemini lagi kena limit/kuota habis, bot otomatis ganti model cadangan (OpenRouter / Hugging Face).
+2. **Auto-Detect Mata Kuliah & Unit**:
+   - Gak usah repot copy-paste UUID kelas, bot langsung deteksi level yang lagi aktif/in-progress.
+   - Bisa ganti kursus gampang (misal: `--course chinese` buat kelas Mandarin atau `--course english`).
+3. **Dua Pilihan Browser**:
+   - **Firefox (Bawaan)**: Jalan di background (headless), login sekali langsung kesimpen selamanya di profile lokal.
+   - **Browse Relay**: Bisa langsung nebeng ke Google Chrome kamu yang udah kebuka dan udah login.
+4. **Support Segala Macam Bentuk Soal**:
+   - Pilihan ganda biasa (MCQ) dengan eliminasi opsi salah.
+   - Soal isian / garis bawah (fill-in-the-blank) lengkap dengan deteksi verb/phrasal verb.
+   - Drag and drop kata/kalimat.
+   - Soal reading panjang dengan banyak sub-pertanyaan.
+   - Materi video otomatis di-fast-forward sampai selesai.
+
+---
+
+### Yang Perlu Disiapin
+
+- Laptop/PC: Windows 10/11, Mac, atau Linux.
+- Python minimal versi 3.10.
+- Browser [Mozilla Firefox](https://www.mozilla.org/firefox/) (karena Selenium jalan lewat Firefox headless).
+- **API Key** (Gratisan):
+  - **Google Gemini API Key** (Wajib): Ambil gratis di [Google AI Studio](https://aistudio.google.com/apikey).
+  - **Groq API Key** (Sangat direkomendasikan biar super ngebut): Ambil gratis di [Groq Console](https://console.groq.com/keys).
+  - *(Opsional)* OpenRouter atau Hugging Face Token buat cadangan darurat.
+
+---
+
+### Cara Install & Setup (Langkah Cepat)
+
+#### 1. Buka Terminal / PowerShell, Clone & Install
+
+```powershell
+# Clone repo ini
+git clone https://github.com/theonehzx/beelingua-solver.git
+cd beelingua-solver
+
+# Bikin virtual environment biar rapi
+python -m venv .venv
+
+# Aktifin virtual environment
+.\.venv\Scripts\Activate.ps1   # Kalo di Mac/Linux: source .venv/bin/activate
+
+# Install library yang dibutuhin
+pip install -r requirements.txt
+```
+
+#### 2. Atur API Key di `.env`
+
+Copy file contoh pengaturan:
+
+```powershell
+Copy-Item .env.example -Destination .env
+```
+
+Buka file `.env` pakai Notepad atau teks editor favoritmu, terus isi API Key kamu:
+
+```ini
+# Wajib diisi (API Key Gemini kamu)
+GEMINI_API_KEY=AIzaSy...
+
+# Sangat disarankan diisi biar jawabnya secepat kilat (~0.2 detik!)
+GROQ_API_KEY=gsk_...
+
+# Sisanya bisa dikosongin dulu kalau gak ada
+OPENROUTER_API_KEY=
+HF_API_TOKEN=
+```
+
+---
+
+### Cara Pakai
+
+#### Langkah 1: Login Pertama Kali (Jendela Browser Terbuka)
+
+Khusus pas pertama kali pakai, jalanin perintah ini biar jendela browser Firefox kebuka:
+
+```powershell
+python -X utf8 beelingua_solver.py --no-headless
+```
+
+1. Browser Firefox bakal kebuka otomatis nampilin halaman login Binus / Microsoft SSO.
+2. Login akun kamu kayak biasa sampai masuk ke halaman utama Beelingua.
+3. Setelah login berhasil, session kamu langsung otomatis disimpen ke folder `~/.beelingua_solver/firefox-profile`. Jadi kamu gak perlu ketik password atau login lagi buat seterusnya!
+
+#### Langkah 2: Tinggal Duduk Manis (Jalan Headless di Background)
+
+Untuk pemakaian seterusnya, kamu tinggal jalanin tanpa flag tambahan:
+
+```powershell
+python -X utf8 beelingua_solver.py
+```
+
+Bot bakal langsung jalan senyap di background tanpa buka jendela browser. Progres pengerjaan soal dan skor bakal muncul rapi langsung di terminal kamu!
+
+---
+
+### Perintah & Opsi Tambahan yang Sering Dipakai
+
+| Perintah | Fungsinya |
+|---|---|
+| `python -X utf8 beelingua_solver.py --no-headless` | Buka jendela Firefox biar kelihatan proses klik-kliknya (wajib pas login awal). |
+| `python -X utf8 beelingua_solver.py --course chinese` | Ganti kursus aktif ke Bahasa Mandarin (atau ganti nama kursus lain). |
+| `python -X utf8 beelingua_solver.py --dry-run` | Cuma ngecek alur jalan (buka unit & soal) tanpa jawab atau submit jawaban apa-apa. |
+| `python -X utf8 beelingua_solver.py --list-classes` | Nampilin daftar semua kelas & progres yang ada di akun kamu. |
+| `python -X utf8 beelingua_solver.py --class-id <UUID>` | Langsung targetin ID kelas tertentu (kalo gamau pake auto-detect). |
+| `python -X utf8 beelingua_solver.py --reset-profile` | Hapus sesi login tersimpan dan mulai ulang seeding profil browser. |
+
+---
+
+### Pertanyaan yang Sering Muncul (FAQ)
+
+- **Apakah Final Test (FT) bakal otomatis dikerjain?**
+  > **Gak bakal!** Bot ini punya sistem pengaman yang otomatis berhenti begitu semua Unit dan Checkpoint beres. Final Test sengaja disisain biar kamu kerjain sendiri dengan tenang.
+- **Apakah token atau password saya bakal bocor ke GitHub?**
+  > **Aman 100%!** File `.env`, data sesi, cookies, dan token login udah masuk ke daftar `.gitignore` dan gak bakal pernah ter-upload ke repository git.
