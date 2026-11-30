@@ -5,7 +5,7 @@ Automates Beelingua course exercises (vocabulary, grammar, listening comprehensi
 The solver automatically works through enrolled units and stops before the **Final Test (FT)** so students can take their final exam manually.
 
 
-[📖 **Baca Panduan Bahasa Indonesia di Bawah**](#-panduan-bahasa-indonesia-santai)
+[📖 **Baca Panduan Bahasa Indonesia di Bawah**](#-panduan-bahasa-indonesia)
 
 ---
 
